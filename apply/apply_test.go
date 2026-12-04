@@ -795,6 +795,46 @@ func TestExecute_OverlappingPatchOperationsConflict(t *testing.T) {
 	assert.Nil(t, c.written, "no writes should happen when a conflict is detected")
 }
 
+func TestExecute_DirectDeleteOnSatisfiedClaimWithDifferentCondition(t *testing.T) {
+	// The patch desires alice's membership with condX, which the store already holds, so
+	// the diff emits neither a write nor a delete for it, making it a satisfied claim. A
+	// direct delete of the same URO carries no condition, so it is a different full
+	// identity. The FGA delete API ignores condition, so that delete still removes the
+	// relationship the patch claims must exist, and nothing writes it back.
+	c := &mockClient{
+		results: map[mapper.Conflict][]language.Tuple{
+			{Relation: "member", Object: "org:1"}: {
+				{User: "user:alice", Relation: "member", Object: "org:1", Condition: "condX"},
+			},
+		},
+	}
+	rec := New(c)
+
+	result := &mapper.Result{
+		Tuples: []language.Tuple{
+			{User: "user:alice", Relation: "member", Object: "org:1", Action: language.ActionDelete},
+		},
+		TupleFilterOperations: []mapper.TupleFilterOperation{
+			{
+				Filters: []language.TupleFilter{
+					{Relation: "member", Object: "org:1", Action: language.FilterActionPatch},
+				},
+				Tuples: []language.Tuple{
+					{User: "user:alice", Relation: "member", Object: "org:1", Condition: "condX", Action: language.ActionWrite},
+				},
+			},
+		},
+	}
+
+	err := rec.Execute(t.Context(), result)
+	require.Error(t, err)
+
+	var conflictErr *mapper.ConflictError
+	require.True(t, errors.As(err, &conflictErr))
+	assert.Equal(t, mapper.ConflictWriteDelete, conflictErr.Kind)
+	assert.Nil(t, c.written, "no writes should happen when a conflict is detected")
+}
+
 func TestExecute_ValidationFailure_DesiredTupleCoveredOnlyByDeleteFilter(t *testing.T) {
 	// A desired tuple that falls within a delete filter's scope but matches no patch filter
 	// must fail validation — the delete filter will never write it.

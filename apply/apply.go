@@ -262,10 +262,12 @@ func combineTuples(nonFiltered, toWrite, toDelete, satisfiedClaims []language.Tu
 	writesByKey := make(map[string]language.Tuple)
 	writesByURO := make(map[string]language.Tuple)
 	deletes := make(map[string]struct{})
+	deleteUROs := make(map[string]struct{})
 	for _, t := range combined {
 		key := diffKey(t)
 		if t.Action == language.ActionDelete {
 			deletes[key] = struct{}{}
+			deleteUROs[uroKey(t)] = struct{}{}
 		} else {
 			writesByKey[key] = t
 			uk := uroKey(t)
@@ -281,8 +283,14 @@ func combineTuples(nonFiltered, toWrite, toDelete, satisfiedClaims []language.Tu
 	// Check satisfied desired-state claims against deletes. A delete targeting a no-op
 	// desired tuple is a cross-operation conflict: one patch claims the relationship must
 	// exist, another operation deletes it.
+	//
+	// Keyed by URO, not diffKey. The delete-vs-write check above can afford to compare
+	// conditions because delete(old)+write(new) on one URO is how a condition change is
+	// expressed. A satisfied claim has no such pairing: it matched the store exactly, so
+	// nothing wrote it and nothing will write it back. Any delete on that URO removes it,
+	// whatever condition the delete carries, because the FGA delete API ignores condition.
 	for _, t := range satisfiedClaims {
-		if _, ok := deletes[diffKey(t)]; ok {
+		if _, ok := deleteUROs[uroKey(t)]; ok {
 			return nil, &mapper.ConflictError{
 				Conflict:  mapper.Conflict{User: t.User, Relation: t.Relation, Object: t.Object},
 				Condition: t.Condition,
